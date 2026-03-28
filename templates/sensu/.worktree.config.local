@@ -1,0 +1,45 @@
+# Worktree Creation Local Configuration (Docker version)
+# For worktrees at /repos/sessions/{repo}-inv-{shortId}/
+#
+# Path structure:
+#   /repos/sessions/{worktree}/              <- worktree lives here
+#   /repos/sensu/                            <- main repo
+#   /repos/live-web/                         <- sibling repos (primary consumer)
+#   /repos/plans/                            <- shared plans repo
+
+BASE_BRANCH=main
+
+# =============================================================================
+# SYMLINKS += (script defaults: none)
+# =============================================================================
+# Format: "name" or "name:target"
+# Paths are relative from /repos/sessions/{worktree}/ to /repos/{repo}/
+
+SYMLINKS+=(
+    # IDE configs (from main repo)
+    .cursor
+    .claude
+
+    # External repos (../../ to get from /repos/sessions/X/ to /repos/)
+    plans:../../plans
+    live-web:../../live-web
+    live-api:../../live-api
+)
+
+# =============================================================================
+# COPIES += (script defaults: .envrc)
+# =============================================================================
+# No .envrc in this repo — component library has no server-side env vars
+
+COPIES+=(
+)
+
+# =============================================================================
+# SETUP_COMMANDS += (script defaults: "direnv allow")
+# =============================================================================
+# Node 22 is available in the Docker container (base image).
+# npm install runs fast for this library.
+
+SETUP_COMMANDS+=(
+    "npm install --ignore-scripts 2>/dev/null || true"
+)

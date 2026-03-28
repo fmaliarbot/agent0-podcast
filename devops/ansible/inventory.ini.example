@@ -1,0 +1,11 @@
+# =============================================================================
+# Agent0 Ansible Inventory
+# =============================================================================
+# Copy to inventory.ini and update with your server IP
+
+[agent0]
+# Get IP from terraform output: terraform output instance_public_ip
+YOUR_SERVER_IP ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/bastion-development.pem
+
+[agent0:vars]
+ansible_python_interpreter=/usr/bin/python3

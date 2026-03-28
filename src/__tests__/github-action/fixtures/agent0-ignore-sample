@@ -1,0 +1,8 @@
+# Known expected errors
+fingerprint:fp-known-rate-limit    # Rate limit error from vendor
+pattern:*timeout*                   # Expected timeout during deployments
+
+# Blank lines and comments should be ignored
+
+fingerprint:fp-legacy-deprecation
+pattern:*DeprecationWarning*

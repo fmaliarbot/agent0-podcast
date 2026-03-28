@@ -1,0 +1,49 @@
+# Worktree Creation Local Configuration (Docker version)
+# For worktrees at /repos/sessions/{repo}-inv-{shortId}/
+#
+# Path structure:
+#   /repos/sessions/{worktree}/          <- worktree lives here
+#   /repos/fanatics-live-ios/            <- main repo
+#   /repos/live-api/                     <- sibling repos
+#   /repos/plans/                        <- shared plans repo
+
+BASE_BRANCH=development
+
+# =============================================================================
+# SYMLINKS += (script defaults: none)
+# =============================================================================
+# Format: "name" or "name:target"
+# Paths are relative from /repos/sessions/{worktree}/ to /repos/{repo}/
+
+SYMLINKS+=(
+    # IDE configs (from main repo)
+    .cursor
+    .claude
+
+    # External repos (../../ to get from /repos/sessions/X/ to /repos/)
+    plans:../../plans
+    live-api:../../live-api
+    live-web:../../live-web
+    live-os:../../live-os
+    back-office-go:../../back-office-go
+    pwcc:../../pwcc
+)
+
+# =============================================================================
+# COPIES += (script defaults: .envrc)
+# =============================================================================
+# No .envrc in this repo — iOS app has no server-side env vars
+
+COPIES+=(
+)
+
+# =============================================================================
+# SETUP_COMMANDS += (script defaults: "direnv allow")
+# =============================================================================
+# iOS build toolchain (Xcode, Tuist, Swift SDK) requires macOS and is not
+# available in the Linux Docker container. Code investigation and editing
+# work without it. If Swift is added to the Docker image in the future,
+# consider: "tuist install" and "swift package resolve"
+
+SETUP_COMMANDS+=(
+)

@@ -1,0 +1,32 @@
+{{- if and .Values.ollamaDeployment.enabled .Values.ollamaDeployment.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "agent0.fullname" . }}-ollama
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+  {{- with .Values.ollamaDeployment.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ollamaDeployment.ingress.className }}
+  ingressClassName: {{ .Values.ollamaDeployment.ingress.className }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ollamaDeployment.ingress.hostname }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "agent0.fullname" . }}-ollama
+                port:
+                  number: {{ .Values.ollamaDeployment.service.port | default 11434 }}
+  {{- if .Values.ollamaDeployment.ingress.tls }}
+  tls:
+    {{- toYaml .Values.ollamaDeployment.ingress.tls | nindent 4 }}
+  {{- end }}
+{{- end }}

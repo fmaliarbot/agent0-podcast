@@ -1,0 +1,88 @@
+{
+  "data": [
+    {
+      "id": "err-001",
+      "type": "error_tracking_search_result",
+      "attributes": {
+        "total_count": 42
+      },
+      "relationships": {
+        "issue": {
+          "data": { "id": "err-001", "type": "issue" }
+        }
+      }
+    },
+    {
+      "id": "err-002",
+      "type": "error_tracking_search_result",
+      "attributes": {
+        "total_count": 15
+      },
+      "relationships": {
+        "issue": {
+          "data": { "id": "err-002", "type": "issue" }
+        }
+      }
+    },
+    {
+      "id": "err-003",
+      "type": "error_tracking_search_result",
+      "attributes": {
+        "total_count": 3
+      },
+      "relationships": {
+        "issue": {
+          "data": { "id": "err-003", "type": "issue" }
+        }
+      }
+    }
+  ],
+  "included": [
+    {
+      "id": "err-001",
+      "type": "issue",
+      "attributes": {
+        "error_message": "nil value encountered for user.email\n(live_api 0.1.0) lib/zero/accounts.ex:42: Zero.Accounts.get_user!/1",
+        "error_type": "NilError",
+        "file_path": "lib/zero/accounts.ex",
+        "function_name": "get_user!/1",
+        "first_seen": 1707472800000,
+        "last_seen": 1707559200000,
+        "service": "live-api",
+        "state": "OPEN",
+        "languages": ["ERLANG"],
+        "platform": "BACKEND"
+      }
+    },
+    {
+      "id": "err-002",
+      "type": "issue",
+      "attributes": {
+        "error_message": "Payment gateway timeout after 30s",
+        "error_type": "TimeoutError",
+        "file_path": "",
+        "function_name": "",
+        "first_seen": 1707386400000,
+        "last_seen": 1707555300000,
+        "service": "live-api",
+        "state": "OPEN",
+        "languages": ["ERLANG"],
+        "platform": "BACKEND"
+      }
+    },
+    {
+      "id": "err-003",
+      "type": "issue",
+      "attributes": {
+        "error_message": "Key :refresh_token not found",
+        "error_type": "KeyError",
+        "first_seen": 1705276800000,
+        "last_seen": 1707559200000,
+        "service": "live-api",
+        "state": "IGNORED",
+        "languages": ["ERLANG"],
+        "platform": "BACKEND"
+      }
+    }
+  ]
+}

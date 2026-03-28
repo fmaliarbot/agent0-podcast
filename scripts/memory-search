@@ -1,0 +1,3 @@
+#!/bin/sh
+# Memory search CLI wrapper — model runs: memory-search "your query"
+exec node "$(dirname "$0")/memory-search-cli.cjs" "$@"

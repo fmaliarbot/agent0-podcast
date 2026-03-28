@@ -1,0 +1,283 @@
+services:
+  daemon:
+    build: .
+    # Share network with DinD so localhost reaches DB containers
+    network_mode: "service:dind"
+    # Load all vars from .env automatically — no docker-compose.yml change needed for new skill tokens
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - NATS_URL=nats://nats:4222
+      # Local dev: use native Mac Ollama via host.docker.internal (much faster)
+      # Deployed: override with OLLAMA_URL=http://ollama-service:11434
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - OLLAMA_GUARD_MODEL=llama3.2:3b
+      - REPOS_PATH=/repos
+      - MAIN_REPO_PATH=/repos/live-api
+      - WORKTREE_BASE_PATH=/repos
+      - PLANS_REPO_PATH=/repos/plans
+      - SKILLS_REPO_PATH=/repos/agentskills
+      # CLAUDE_ADD_DIRS not set - let code filter dynamically based on existing repos
+      - CLAUDE_MODEL=opus
+      # Multi-CLI support: set CLI_PROVIDER to use different AI CLIs
+      # Mode-specific providers (defaults to CLI_PROVIDER if not set):
+      # - CLI_PROVIDER_INVESTIGATION: Provider for investigations (default: claude)
+      # - CLI_PROVIDER_CODING: Provider for coding agents (default: claude)
+      - CLI_PROVIDER=${CLI_PROVIDER:-claude}
+      - CLI_PROVIDER_INVESTIGATION=${CLI_PROVIDER_INVESTIGATION:-}
+      - CLI_PROVIDER_CODING=${CLI_PROVIDER_CODING:-}
+      - CODEX_ENABLED=${CODEX_ENABLED:-false}
+      # Multi-model mode: run multiple CLI providers in parallel for coding tasks
+      - MULTI_MODEL_ENABLED=${MULTI_MODEL_ENABLED:-true}
+      - MULTI_MODEL_PROVIDERS=${MULTI_MODEL_PROVIDERS:-claude,codex}
+      - CODEX_MODEL=${CODEX_MODEL:-}
+      # Multi-model parallel execution: spawn both Claude and Codex for coding tasks
+      - MULTI_MODEL_ENABLED=${MULTI_MODEL_ENABLED:-true}
+      - MULTI_MODEL_PROVIDERS=${MULTI_MODEL_PROVIDERS:-claude,codex}
+      - GUARD_ENABLED=${GUARD_ENABLED:-true}
+      # Docker-in-Docker: localhost since we share network with dind
+      - DOCKER_HOST=tcp://localhost:2376
+      - DOCKER_TLS_CERTDIR=/certs
+      - DOCKER_CERT_PATH=/certs/client
+      - DOCKER_TLS_VERIFY=1
+      # GitHub authentication — prefer App credentials (token auto-generated on startup)
+      # Fall back to GITHUB_TOKEN for backward compatibility
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_APP_ID=${GITHUB_APP_ID:-}
+      - GITHUB_APP_PRIVATE_KEY=${GITHUB_APP_PRIVATE_KEY:-}
+      - GITHUB_APP_INSTALLATION_ID=${GITHUB_APP_INSTALLATION_ID:-}
+      # Bitbucket credentials for pwcc repo
+      # Prefer BITBUCKET_ACCESS_TOKEN (repository/workspace access token, used as x-token-auth)
+      # Fall back to BITBUCKET_TOKEN (username:app_password) for local dev
+      - BITBUCKET_ACCESS_TOKEN=${BITBUCKET_ACCESS_TOKEN:-}
+      - BITBUCKET_TOKEN=${BITBUCKET_TOKEN:-}
+      # Claude authentication (choose one: API key for pay-per-token, OAuth for subscription)
+      # CLAUDE_AUTH_METHOD: "auto" (default), "api", or "oauth"
+      #   auto: uses oauth locally, api in production (based on ENVIRONMENT)
+      #   api: force ANTHROPIC_API_KEY (pay-per-token)
+      #   oauth: force CLAUDE_CODE_OAUTH_TOKEN (subscription billing)
+      - ENVIRONMENT=${ENVIRONMENT:-local}
+      - CLAUDE_AUTH_METHOD=${CLAUDE_AUTH_METHOD:-auto}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}
+      - LINEAR_API_KEY=${LINEAR_API_KEY:-}
+      # PostgreSQL Dev (Live DB)
+      - DEV_LIVE_DB_HOST=${DEV_LIVE_DB_HOST:-fanatics-db.cluster-c0xt5dijvnyu.us-east-2.rds.amazonaws.com}
+      - DEV_LIVE_DB_PORT=${DEV_LIVE_DB_PORT:-5432}
+      - DEV_LIVE_DB_USER=${DEV_LIVE_DB_USER:-live_dev}
+      - DEV_LIVE_DB_PASSWORD=${DEV_LIVE_DB_PASSWORD:-}
+      - DEV_LIVE_DB_NAME=${DEV_LIVE_DB_NAME:-fanatics_live_dev}
+      # PostgreSQL Prod (Live DB)
+      - PROD_LIVE_DB_HOST=${PROD_LIVE_DB_HOST:-fanatics-production-db.cluster-ro-cnwchjx6obna.us-west-2.rds.amazonaws.com}
+      - PROD_LIVE_DB_PORT=${PROD_LIVE_DB_PORT:-5432}
+      - PROD_LIVE_DB_USER=${PROD_LIVE_DB_USER:-}
+      - PROD_LIVE_DB_PASSWORD=${PROD_LIVE_DB_PASSWORD:-}
+      - PROD_LIVE_DB_NAME=${PROD_LIVE_DB_NAME:-fanatics_live_prod}
+      # MySQL Dev (PWCC)
+      - DEV_PWCC_HOST=${DEV_PWCC_HOST:-db.dev.pwcc.network}
+      - DEV_PWCC_PORT=${DEV_PWCC_PORT:-3306}
+      - DEV_PWCC_USER=${DEV_PWCC_USER:-}
+      - DEV_PWCC_PASSWORD=${DEV_PWCC_PASSWORD:-}
+      - DEV_PWCC_NAME=${DEV_PWCC_NAME:-pwcc_dev}
+      # MySQL Prod (PWCC)
+      - PROD_PWCC_HOST=${PROD_PWCC_HOST:-db-replica.prod.pwcc.network}
+      - PROD_PWCC_PORT=${PROD_PWCC_PORT:-3306}
+      - PROD_PWCC_USER=${PROD_PWCC_USER:-}
+      - PROD_PWCC_PASSWORD=${PROD_PWCC_PASSWORD:-}
+      - PROD_PWCC_NAME=${PROD_PWCC_NAME:-pwcc_prod}
+      # PostgreSQL Dev (Product Sync)
+      - DEV_PRODUCT_SYNC_DB_HOST=${DEV_PRODUCT_SYNC_DB_HOST:-}
+      - DEV_PRODUCT_SYNC_DB_PORT=${DEV_PRODUCT_SYNC_DB_PORT:-5432}
+      - DEV_PRODUCT_SYNC_DB_USER=${DEV_PRODUCT_SYNC_DB_USER:-}
+      - DEV_PRODUCT_SYNC_DB_PASSWORD=${DEV_PRODUCT_SYNC_DB_PASSWORD:-}
+      - DEV_PRODUCT_SYNC_DB_NAME=${DEV_PRODUCT_SYNC_DB_NAME:-}
+      # PostgreSQL Prod (Product Sync)
+      - PROD_PRODUCT_SYNC_DB_HOST=${PROD_PRODUCT_SYNC_DB_HOST:-}
+      - PROD_PRODUCT_SYNC_DB_PORT=${PROD_PRODUCT_SYNC_DB_PORT:-5432}
+      - PROD_PRODUCT_SYNC_DB_USER=${PROD_PRODUCT_SYNC_DB_USER:-}
+      - PROD_PRODUCT_SYNC_DB_PASSWORD=${PROD_PRODUCT_SYNC_DB_PASSWORD:-}
+      - PROD_PRODUCT_SYNC_DB_NAME=${PROD_PRODUCT_SYNC_DB_NAME:-}
+      # SSH Bastion (for prod DB access outside VPC)
+      - BASTION_HOST=${BASTION_HOST:-}
+      - BASTION_SSH_USER=${BASTION_SSH_USER:-}
+      - BASTION_SSH_KEY_PATH=${BASTION_SSH_KEY_PATH:-~/.ssh/id_rsa}
+      - BASTION_LOCAL_PORT=${BASTION_LOCAL_PORT:-5433}
+      # Datadog API keys
+      - DATADOG_API_KEY=${DATADOG_API_KEY:-}
+      - DATADOG_APP_KEY=${DATADOG_APP_KEY:-}
+      # ejson keys for decrypting secrets in repos
+      - LIVE_API_EJSON_KEY=${LIVE_API_EJSON_KEY:-}
+      - LIVE_API_EJSON_PUBKEY=${LIVE_API_EJSON_PUBKEY:-}
+      - LIVE_WEB_EJSON_KEY=${LIVE_WEB_EJSON_KEY:-}
+      - LIVE_WEB_EJSON_PUBKEY=${LIVE_WEB_EJSON_PUBKEY:-}
+      - BACK_OFFICE_GO_EJSON_KEY=${BACK_OFFICE_GO_EJSON_KEY:-}
+      - BACK_OFFICE_GO_EJSON_PUBKEY=${BACK_OFFICE_GO_EJSON_PUBKEY:-}
+      - COLLECT_WEB_EJSON_KEY=${COLLECT_WEB_EJSON_KEY:-}
+      - COLLECT_WEB_EJSON_PUBKEY=${COLLECT_WEB_EJSON_PUBKEY:-}
+      # Umbrella repo secret (SOPS age key)
+      - UMBRELLA_SOPS_AGE_KEY=${UMBRELLA_SOPS_AGE_KEY:-}
+      # Figma MCP OAuth (loaded from AWS SM at startup)
+      - FIGMA_OAUTH_AWS_SECRET_ID=${FIGMA_OAUTH_AWS_SECRET_ID:-}
+    volumes:
+      # Persistent repos volume (cloned from GitHub, not mounted from host)
+      - repos-data:/repos
+      # Persistent Claude session data (allows --resume to work across restarts)
+      - claude-data:/root/.claude
+      # Codex CLI data (needs write access for cache, sessions, etc.)
+      - codex-data:/root/.codex
+      # Copy Codex auth credentials from host
+      - ~/.codex/auth.json:/root/.codex/auth.json:ro
+      # Docker TLS certs (shared with dind)
+      - docker-certs-client:/certs/client:ro
+      # SSH keys for prod database tunnel
+      - ~/.ssh:/root/.ssh:ro
+      # Persistent schedule definitions for cron tasks
+      - schedules-data:/data/schedules
+    depends_on:
+      - nats
+      - dind
+
+  dind:
+    image: docker:dind
+    privileged: true
+    environment:
+      - DOCKER_TLS_CERTDIR=/certs
+      # Include "dind" hostname in TLS certificate SANs
+      - DOCKER_TLS_SAN=DNS:dind,DNS:localhost,DNS:docker
+    volumes:
+      # Docker storage (images, containers, etc.)
+      - docker-storage:/var/lib/docker
+      # TLS certs
+      - docker-certs-ca:/certs/ca
+      - docker-certs-client:/certs/client
+      # Share repos volume so dind can access for test volume mounts
+      - repos-data:/repos
+    # Expose Docker daemon
+    expose:
+      - "2376"
+
+  slack-bot1:
+    build: .
+    command: ["node", "dist/slack/app.js"]
+    restart: unless-stopped
+    profiles: ["bot1"]
+    environment:
+      - NATS_URL=nats://nats:4222
+      - BOT_ID=bot1
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - OLLAMA_GUARD_MODEL=llama3.2:3b
+      - GUARD_ENABLED=${GUARD_ENABLED:-true}
+      - AGENT0_AUTHORIZATION_CHANNEL_ID=${AGENT0_AUTHORIZATION_CHANNEL_ID:-}
+      - AGENT0_CODING_CHANNEL_ID=${AGENT0_CODING_CHANNEL_ID:-}
+      - AGENT0_ADMIN_CHANNEL_ID=${AGENT0_ADMIN_CHANNEL_ID:-}
+      - FIGMA_OAUTH_AWS_SECRET_ID=${FIGMA_OAUTH_AWS_SECRET_ID:-}
+      - AWS_REGION=${AWS_REGION:-us-east-1}
+      # Slack credentials for bot1
+      - SLACK_BOT_TOKEN_BOT1=${SLACK_BOT_TOKEN_BOT1:-}
+      - SLACK_SIGNING_SECRET_BOT1=${SLACK_SIGNING_SECRET_BOT1:-}
+      - SLACK_APP_TOKEN_BOT1=${SLACK_APP_TOKEN_BOT1:-}
+    volumes:
+      # Persistent state for session tracking across restarts
+      - claude-data:/root/.claude
+    depends_on:
+      - nats
+      - daemon
+
+  slack-bot2:
+    build: .
+    command: ["node", "dist/slack/app.js"]
+    restart: unless-stopped
+    environment:
+      - NATS_URL=nats://nats:4222
+      - BOT_ID=bot2
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - OLLAMA_GUARD_MODEL=llama3.2:3b
+      - GUARD_ENABLED=${GUARD_ENABLED:-true}
+      - AGENT0_AUTHORIZATION_CHANNEL_ID=${AGENT0_AUTHORIZATION_CHANNEL_ID:-}
+      - AGENT0_CODING_CHANNEL_ID=${AGENT0_CODING_CHANNEL_ID:-}
+      - AGENT0_ADMIN_CHANNEL_ID=${AGENT0_ADMIN_CHANNEL_ID:-}
+      - FIGMA_OAUTH_AWS_SECRET_ID=${FIGMA_OAUTH_AWS_SECRET_ID:-}
+      - AWS_REGION=${AWS_REGION:-us-east-1}
+      # Map BOT2 specific vars
+      - SLACK_BOT_TOKEN_BOT2=${SLACK_BOT_TOKEN_BOT2:-}
+      - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN_BOT2:-}
+      - SLACK_SIGNING_SECRET_BOT2=${SLACK_SIGNING_SECRET_BOT2:-}
+      - SLACK_APP_TOKEN_BOT2=${SLACK_APP_TOKEN_BOT2:-}
+    volumes:
+      # Persistent state for session tracking across restarts
+      - claude-data:/root/.claude
+    depends_on:
+      - nats
+      - daemon
+
+  memory-service:
+    build: .
+    command: ["node", "dist/memory-service/index.js"]
+    restart: unless-stopped
+    environment:
+      - NATS_URL=nats://nats:4222
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - OLLAMA_GUARD_MODEL=llama3.2:3b
+      - GUARD_ENABLED=${GUARD_ENABLED:-true}
+      # Memory service config
+      - MEMORY_INGESTION_ENABLED=${MEMORY_INGESTION_ENABLED:-true}
+      - MEMORY_PATH=/memory
+      - QMD_COLLECTION_NAME=agent0-memory
+      - MEMORY_CONFIDENCE_THRESHOLD=0.5
+      - MEMORY_MAX_RESULTS=5
+      - MEMORY_STORE_RAW=true
+      # Slack bot token for fetching message history
+      - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:-}
+      # Git sync for memory persistence (set to false to disable)
+      - MEMORY_GIT_ENABLED=${MEMORY_GIT_ENABLED:-true}
+      - MEMORY_REPO=${MEMORY_REPO:-https://github.com/fanatics-live/agent0-memory.git}
+      - GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-agent0-memory-service}
+      - GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-agent0@fanatics.com}
+      # GitHub authentication for git operations (needed for push)
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_APP_ID=${GITHUB_APP_ID:-}
+      - GITHUB_APP_PRIVATE_KEY=${GITHUB_APP_PRIVATE_KEY:-}
+      - GITHUB_APP_INSTALLATION_ID=${GITHUB_APP_INSTALLATION_ID:-}
+    volumes:
+      # Separate volume for memory (isolated from repos)
+      - memory-data:/memory
+      # Claude CLI data for summarization (optional; set CLAUDE_* env for auth)
+      - claude-data:/root/.claude
+      # SSH keys for git authentication (if using SSH instead of HTTPS)
+      - ~/.ssh:/root/.ssh:ro
+    depends_on:
+      - nats
+
+  nats:
+    image: nats:2.10.24-alpine
+    ports:
+      - "4222:4222"
+
+  # Ollama service - NOT used for local dev (use native Mac Ollama instead)
+  # Uncomment for deployed environments or set OLLAMA_URL env var
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - ollama-data:/root/.ollama
+  #   # GPU support (requires nvidia-docker)
+  #   # deploy:
+  #   #   resources:
+  #   #     reservations:
+  #   #       devices:
+  #   #         - driver: nvidia
+  #   #           count: 1
+  #   #           capabilities: [gpu]
+
+volumes:
+  repos-data:
+  schedules-data:
+  memory-data:
+  claude-data:
+  codex-data:
+  ollama-data:
+  docker-storage:
+  docker-certs-ca:
+  docker-certs-client:

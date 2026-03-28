@@ -1,0 +1,43 @@
+{
+  "incidentChannelPatterns": [
+    "incident-*",
+    "inc-*",
+    "outage-*"
+  ],
+  "includeChannelPatterns": [
+    "incident-*",
+    "inc-*",
+    "outage-*"
+  ],
+  "includeChannels": {
+    "C06D3AX4L9G": "team-marketplace",
+    "C07202FLAK0": "prod-collect-feedback",
+    "C06MMTZU9LP": "team-eng-data",
+    "C089RTAHDDW": "proj-q1-back-office-eng-design",
+    "C06Q4MD6RK4": "team-eng-devops",
+    "C07BWAS5TSP": "prod-collect-help",
+    "C05P62VGZDM": "prod-live-help",
+    "C096AEM515K": "inventory_accounting",
+    "C05E6BRLDT7": "prod-live",
+    "C099CQ3R5GQ": "team-live",
+    "C06QJ9JJNDP": "prod-live-feedback",
+    "C05ETKLTZST": "rtb",
+    "C06J45FQ5A5": "seller-eng-product-sync",
+    "C05E4564T51": "prod-tlc-analytics-help",
+    "C061RH0TJAD": "fyi-product-releases",
+    "C0ACN6JDZ71": "agent0-memory",
+    "C06TJC4CML0": "collect-web",
+    "C069PU3HESJ": "eng-collect",
+    "C08Q1A8SDJL": "instant-rips-ops",
+    "C078C3S06RK": "instant-rips-pod",
+    "C075CV58G64": "prod-instant-rips",
+    "C09EEN48BDZ": "proj-instantrips_toppswax",
+    "C09JQS5KU00": "proj-ir-traditional-breaks",
+    "C095NL2SA2X": "team-backend-instant-rips",
+    "C05CZ6SS56K": "team-engineering",
+    "C0A8P7LSZ62": "agent0-pvt",
+    "C05BCP6J43Z": "live-general",
+    "C0A621BCC9E": "team-eng-platform",
+    "C09L28HC03B": "tmp-debut-pack-growth-team"
+  }
+}

@@ -1,0 +1,154 @@
+{{- if .Values.memoryService.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agent0.fullname" . }}-memory
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+    app.kubernetes.io/component: memory
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "agent0.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: memory
+  template:
+    metadata:
+      labels:
+        {{- include "agent0.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: memory
+    spec:
+      initContainers:
+        - name: bootstrap-memory-repo
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              REPO="{{ .Values.memoryService.repoUrl | default "https://github.com/fanatics-live/agent0-memory.git" }}"
+
+              # Generate token from GitHub App credentials if GITHUB_TOKEN is not set
+              if [ -z "${GITHUB_TOKEN}" ] && [ -n "${GITHUB_APP_ID}" ] && [ -n "${GITHUB_APP_PRIVATE_KEY}" ] && [ -n "${GITHUB_APP_INSTALLATION_ID}" ]; then
+                echo "[bootstrap-memory-repo] Generating GitHub token from App credentials..."
+                GITHUB_TOKEN=$(/app/scripts/generate-github-token.sh) && \
+                  echo "[bootstrap-memory-repo] GitHub App token generated" || \
+                  echo "[bootstrap-memory-repo] Warning: Failed to generate App token" >&2
+              fi
+
+              # Clean up files that don't belong in the memory data repo
+              # (e.g. memory-config.json was previously copied here by mistake)
+              rm -f /memory/memory-config.json
+
+              if [ -d /memory/.git ]; then
+                echo "[bootstrap-memory-repo] /memory is a git repo, pulling origin main..."
+                cd /memory
+                git pull origin main
+                echo "[bootstrap-memory-repo] Pull complete."
+              else
+                echo "[bootstrap-memory-repo] /memory empty or not a git repo, cloning..."
+                TMP_DIR="/tmp/memory-repo-$$"
+                if [ -n "${GITHUB_TOKEN}" ] && echo "$REPO" | grep -q '^https://'; then
+                  REPO_WITH_TOKEN="https://x-access-token:${GITHUB_TOKEN}@${REPO#https://}"
+                  git clone --depth 1 "$REPO_WITH_TOKEN" "$TMP_DIR"
+                else
+                  git clone --depth 1 "$REPO" "$TMP_DIR"
+                fi
+                rm -rf /memory/*
+                rm -rf /memory/.[!.]* 2>/dev/null || true
+                cp -a "$TMP_DIR"/. /memory/
+                rm -rf "$TMP_DIR"
+                # Reset remote to clean URL (no embedded token) so the main
+                # container authenticates via credential helper with fresh tokens
+                cd /memory
+                git remote set-url origin "$REPO" 2>/dev/null || true
+                echo "[bootstrap-memory-repo] Clone complete."
+              fi
+          env:
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.environment.secretName }}
+                  key: GITHUB_TOKEN
+                  optional: true
+            - name: GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.environment.secretName }}
+                  key: GITHUB_APP_ID
+                  optional: true
+            - name: GITHUB_APP_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.environment.secretName }}
+                  key: GITHUB_APP_PRIVATE_KEY
+                  optional: true
+            - name: GITHUB_APP_INSTALLATION_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.environment.secretName }}
+                  key: GITHUB_APP_INSTALLATION_ID
+                  optional: true
+          volumeMounts:
+            - name: memory-data
+              mountPath: /memory
+      containers:
+        - name: memory-service
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["node", "dist/memory-service/index.js"]
+          env:
+            - name: NATS_URL
+              value: "nats://{{ include "agent0.fullname" . }}-nats:{{ .Values.nats.port }}"
+            - name: SLACK_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.environment.secretName }}
+                  key: SLACK_BOT_TOKEN_BOT2
+                  optional: true
+            {{- range $key, $value := .Values.memoryService.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.environment.secretName }}
+          volumeMounts:
+            - name: memory-data
+              mountPath: /memory
+          {{- with .Values.memoryService.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: memory-data
+          persistentVolumeClaim:
+            claimName: {{ include "agent0.fullname" . }}-memory-data
+      {{- with .Values.memoryService.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.memoryService.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if or .Values.memoryService.affinity .Values.availabilityZone }}
+      affinity:
+        {{- with .Values.memoryService.affinity }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.availabilityZone }}
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values:
+                      - {{ .Values.availabilityZone }}
+        {{- end }}
+      {{- end }}
+{{- end }}

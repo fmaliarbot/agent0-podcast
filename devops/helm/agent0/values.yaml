@@ -1,0 +1,152 @@
+replicaCount: 1
+
+nameOverride: ""
+fullnameOverride: ""
+
+podAnnotations: {}
+
+image:
+  repository: 855995906066.dkr.ecr.us-east-2.amazonaws.com/fanatics-live/agent0
+  tag: "0.1"
+  pullPolicy: IfNotPresent
+
+environment:
+  secretName: "agent0"
+
+externalSecret:
+
+# NATS sidecar
+nats:
+  enabled: true
+  image: nats:2.10.24-alpine
+  port: 4222
+
+# Docker-in-Docker sidecar (for running tests)
+dind:
+  enabled: true
+  image: docker:dind
+  persistence:
+    enabled: true
+    size: 30Gi
+    storageClass: gp3
+
+# Slack bots (same pod)
+slackBot1:
+  enabled: true
+  env: {}
+  secretEnv: []
+
+slackBot2:
+  enabled: true
+  env: {}
+  secretEnv: []
+
+daemon:
+  env: {}
+
+resources: {}
+
+# Persistence (single EBS gp3 volume for all data)
+persistence:
+  enabled: true
+  size: 50Gi
+  storageClass: gp3
+  accessMode: ReadWriteOnce
+
+# Session logs persistence (separate volume so logs survive pod restarts)
+logsPersistence:
+  enabled: true
+  size: 5Gi
+  storageClass: gp3
+  accessMode: ReadWriteOnce
+  retentionDays: 200
+
+# Pin to a specific AZ for EBS volume affinity (required for ReadWriteOnce)
+availabilityZone: ""
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Ollama deployment (disabled by default, enable in environment-specific values)
+ollamaDeployment:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: ollama/ollama
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  livenessProbe:
+    httpGet:
+      path: /api/tags
+      port: 11434
+    initialDelaySeconds: 30
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /api/tags
+      port: 11434
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  env: {}
+  volumes: []
+  volumeMounts: []
+  strategy:
+    type: Recreate
+  service:
+    enabled: true
+    type: ClusterIP
+    port: 11434
+    targetPort: 11434
+  ingress:
+    enabled: false
+    className: ""
+    hostname: ""
+    annotations: {}
+    tls: []
+  persistence:
+    enabled: false
+    size: 100Gi
+    accessMode: ReadWriteOnce
+    storageClass: ""
+    # S3 Mountpoint configuration (for pre-uploaded models)
+    # Init container to check and pull model if not present
+    ensureModel: false
+    ensureModelName: "llama3.2:3b"
+    s3:
+      enabled: false
+      bucketName: ""
+      accessMode: ReadWriteMany
+      # Optional: prefix/path within the bucket (e.g., "ollama-models")
+      prefix: ""
+      # Additional mount options for S3 Mountpoint CSI
+      mountOptions: []
+  resources:
+    requests:
+      cpu: "3"
+      memory: 4Gi
+    limits:
+      memory: 8Gi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Memory service (separate pod)
+memoryService:
+  enabled: false
+  # URL to clone when /memory is empty; optional (default below). Used by bootstrap init container.
+  repoUrl: "https://github.com/fanatics-live/agent0-memory.git"
+  env: {}
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: gp3
+    accessMode: ReadWriteOnce
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  resources: {}

@@ -1,0 +1,39 @@
+{
+  "data": [
+    {
+      "attributes": {
+        "service": "live-api",
+        "resource": "GET /api/streams/:id",
+        "type": "web",
+        "meta": {
+          "error.type": "Ecto.NoResultsError",
+          "error.message": "expected at least one result but got none",
+          "error.stack": "(ecto 3.11.0) lib/ecto/repo/queryable.ex:147: Ecto.Repo.Queryable.one!/2\n(live_api 0.1.0) lib/zero/streams.ex:89: Zero.Streams.get_stream!/1",
+          "trace_id": "trace-111",
+          "span_id": "span-222"
+        },
+        "trace_id": "trace-111",
+        "span_id": "span-222",
+        "start": 1707555600000000000,
+        "duration": 15000000
+      }
+    },
+    {
+      "attributes": {
+        "service": "live-api",
+        "resource": "GET /api/streams/:id",
+        "type": "web",
+        "meta": {
+          "error.type": "Ecto.NoResultsError",
+          "error.message": "expected at least one result but got none",
+          "trace_id": "trace-333",
+          "span_id": "span-444"
+        },
+        "trace_id": "trace-333",
+        "span_id": "span-444",
+        "start": 1707552000000000000,
+        "duration": 12000000
+      }
+    }
+  ]
+}

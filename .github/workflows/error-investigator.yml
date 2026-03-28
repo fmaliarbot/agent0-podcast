@@ -1,0 +1,183 @@
+name: Error Investigator
+
+on:
+  workflow_call:
+    inputs:
+      datadog_service:
+        description: 'Datadog service name to filter errors'
+        required: true
+        type: string
+      datadog_sources:
+        description: 'Comma-separated sources (error_tracking, apm_traces)'
+        required: false
+        type: string
+        default: 'error_tracking'
+      datadog_tags:
+        description: 'Additional Datadog tags (comma-separated)'
+        required: false
+        type: string
+        default: ''
+      max_errors:
+        description: 'Max errors to investigate per run'
+        required: false
+        type: number
+        default: 1
+      max_budget_per_error:
+        description: 'Max USD per error investigation'
+        required: false
+        type: number
+        default: 5
+      max_budget_per_run:
+        description: 'Max total USD for entire cron run'
+        required: false
+        type: number
+        default: 10
+      max_review_rounds:
+        description: 'Max review revision rounds before stepping back'
+        required: false
+        type: number
+        default: 5
+      time_window_hours:
+        description: 'Look back window in hours'
+        required: false
+        type: number
+        default: 24
+      claude_model:
+        description: 'Claude model to use'
+        required: false
+        type: string
+        default: 'opus'
+      datadog_site:
+        description: 'Datadog site (e.g. datadoghq.com, datadoghq.eu, us5.datadoghq.com)'
+        required: false
+        type: string
+        default: 'datadoghq.com'
+      setup_commands:
+        description: 'Shell commands to set up build environment (install runtimes, deps)'
+        required: false
+        type: string
+        default: ''
+      linear_team_key:
+        description: 'Linear team key for ticket management (e.g. "ROB")'
+        required: false
+        type: string
+        default: 'ROB'
+    secrets:
+      DATADOG_API_KEY:
+        required: true
+      DATADOG_APP_KEY:
+        required: true
+      ANTHROPIC_API_KEY:
+        required: true
+      AGENT0_APP_ID:
+        description: 'GitHub App ID for agent0. The App must have Contents (rw), Pull Requests (rw), Issues (rw), and Metadata (r) permissions.'
+        required: true
+      AGENT0_APP_PRIVATE_KEY:
+        description: 'GitHub App private key (PEM) for agent0. Used to generate short-lived installation tokens.'
+        required: true
+      LINEAR_API_KEY:
+        description: 'Linear API key for ticket management. Every investigation creates a Linear ticket.'
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  investigate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Run mode detection
+      RUN_MODE: >-
+        ${{
+          github.event_name == 'schedule' && 'cron' ||
+          github.event_name == 'workflow_dispatch' && 'cron' ||
+          github.event_name == 'pull_request_review' && 'pr_review' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.merged == true) && 'learn' ||
+          'unknown'
+        }}
+      # Config
+      DATADOG_SERVICE: ${{ inputs.datadog_service }}
+      DATADOG_SOURCES: ${{ inputs.datadog_sources }}
+      DATADOG_TAGS: ${{ inputs.datadog_tags }}
+      DD_SITE: ${{ inputs.datadog_site }}
+      MAX_ERRORS: ${{ inputs.max_errors }}
+      MAX_BUDGET_PER_ERROR: ${{ inputs.max_budget_per_error }}
+      MAX_BUDGET_PER_RUN: ${{ inputs.max_budget_per_run }}
+      MAX_REVIEW_ROUNDS: ${{ inputs.max_review_rounds }}
+      TIME_WINDOW_HOURS: ${{ inputs.time_window_hours }}
+      CLAUDE_MODEL: ${{ inputs.claude_model }}
+      # Secrets
+      DATADOG_API_KEY: ${{ secrets.DATADOG_API_KEY }}
+      DATADOG_APP_KEY: ${{ secrets.DATADOG_APP_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # Linear integration
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+      LINEAR_TEAM_KEY: ${{ inputs.linear_team_key }}
+      # PR context (for review/learn modes)
+      PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+      PR_MERGED: ${{ github.event.pull_request.merged || 'false' }}
+      # Review context (to detect self-triggered reviews)
+      REVIEW_AUTHOR: ${{ github.event.review.user.login || '' }}
+
+    steps:
+      # Generate an installation access token from the GitHub App.
+      # This replaces the static AGENT0_TOKEN PAT. App tokens can trigger
+      # CI on created PRs (unlike the default GITHUB_TOKEN).
+      # See: https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app
+      - name: Generate GitHub App Token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.AGENT0_APP_ID }}
+          private-key: ${{ secrets.AGENT0_APP_PRIVATE_KEY }}
+          owner: fanatics-live
+
+      - name: Checkout calling repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Checkout agent0
+        uses: actions/checkout@v4
+        with:
+          repository: fanatics-live/agent0
+          path: .agent0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run setup commands
+        if: env.RUN_MODE != 'learn' && inputs.setup_commands != ''
+        env:
+          SETUP_COMMANDS: ${{ inputs.setup_commands }}
+        run: eval "$SETUP_COMMANDS"
+
+      - name: Install agent0 dependencies and build
+        working-directory: .agent0
+        run: |
+          npm ci
+          npm install @anthropic-ai/claude-agent-sdk --legacy-peer-deps
+          npm run build
+          node -e "require('@anthropic-ai/claude-agent-sdk'); console.log('Claude Agent SDK: OK')"
+
+      - name: Run error investigator
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: node .agent0/dist/github-action/entrypoint.js
+
+      - name: Upload investigation logs
+        if: env.RUN_MODE != 'learn' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent0-investigation-${{ github.run_id }}
+          path: |
+            .agent0/logs/
+          retention-days: 7
+          if-no-files-found: ignore

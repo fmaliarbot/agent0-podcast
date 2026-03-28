@@ -1,0 +1,18 @@
+{{- if .Values.nats.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agent0.fullname" . }}-nats
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "agent0.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: daemon
+  ports:
+    - port: {{ .Values.nats.port }}
+      targetPort: {{ .Values.nats.port }}
+      protocol: TCP
+      name: nats
+{{- end }}

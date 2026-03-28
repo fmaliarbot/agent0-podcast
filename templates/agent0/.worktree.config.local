@@ -1,0 +1,44 @@
+# Worktree Creation Local Configuration (Docker version)
+# For worktrees at /repos/sessions/{repo}-inv-{shortId}/
+#
+# Path structure:
+#   /repos/sessions/{worktree}/  <- worktree lives here
+#   /repos/agent0/                <- main repo
+#   /repos/infra/                 <- sibling repos
+#   /repos/plans/                 <- shared plans repo
+
+BASE_BRANCH=main
+
+# =============================================================================
+# SYMLINKS += (script defaults: none)
+# =============================================================================
+# Format: "name" or "name:target"
+# Paths are relative from /repos/sessions/{worktree}/ to /repos/{repo}/
+
+SYMLINKS+=(
+    # IDE configs (from main repo)
+    .cursor
+    .claude
+
+    # External repos (../../ to get from /repos/sessions/X/ to /repos/)
+    plans:../../plans
+    infra:../../infra
+    live-api:../../live-api
+)
+
+# =============================================================================
+# COPIES += (script defaults: .envrc)
+# =============================================================================
+
+COPIES+=(
+    .envrc
+)
+
+# =============================================================================
+# SETUP_COMMANDS += (script defaults: "direnv allow")
+# =============================================================================
+
+SETUP_COMMANDS+=(
+    "direnv allow"
+    "npm install"
+)

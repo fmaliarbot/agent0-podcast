@@ -1,0 +1,19 @@
+{{- if and .Values.ollamaDeployment.enabled .Values.ollamaDeployment.service.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agent0.fullname" . }}-ollama
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+spec:
+  type: {{ .Values.ollamaDeployment.service.type | default "ClusterIP" }}
+  ports:
+    - port: {{ .Values.ollamaDeployment.service.port | default 11434 }}
+      targetPort: {{ .Values.ollamaDeployment.service.targetPort | default 11434 }}
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "agent0.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+{{- end }}

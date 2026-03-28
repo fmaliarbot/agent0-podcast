@@ -1,0 +1,181 @@
+podAnnotations:
+  secret.reloader.stakater.com/reload: agent0
+  
+externalSecret:
+  key: apps/dev/agent0
+  refreshInterval: 1m
+
+daemon:
+  env:
+    IN_AWS_VPC: "true"
+    NATS_URL: "nats://localhost:4222"
+    OLLAMA_URL: "http://agent0-ollama:11434"
+    REPOS_PATH: "/repos"
+    MAIN_REPO_PATH: "/repos/live-api"
+    WORKTREE_BASE_PATH: "/repos"
+    PLANS_REPO_PATH: "/repos/plans"
+    RBAC_MODE: "enforce"
+    RBAC_BASE_ROLE: "user"
+    RBAC_ADMIN_ROLE: "admin"
+    ENVIRONMENT: "dev"
+
+# Persistence (single EBS gp3 volume)
+persistence:
+  size: 50Gi
+  storageClass: gp3
+
+# Pin to AZ where EBS volume is provisioned
+availabilityZone: "us-east-2c"
+
+slackBot1:
+  enabled: false
+  env:
+    NATS_URL: "nats://localhost:4222"
+    BOT_ID: "bot1"
+    OLLAMA_URL: "http://agent0-ollama:11434"
+    RBAC_MODE: "enforce"
+    RBAC_BASE_ROLE: "user"
+    RBAC_ADMIN_ROLE: "admin"
+  secretEnv:
+    - name: SLACK_BOT_TOKEN_BOT1
+      secretKey: SLACK_BOT_TOKEN_BOT1
+    - name: SLACK_SIGNING_SECRET_BOT1
+      secretKey: SLACK_SIGNING_SECRET_BOT1
+    - name: SLACK_APP_TOKEN_BOT1
+      secretKey: SLACK_APP_TOKEN_BOT1
+    - name: AGENT0_AUTHORIZATION_CHANNEL_ID
+      secretKey: AGENT0_AUTHORIZATION_CHANNEL_ID
+    - name: AGENT0_CODING_CHANNEL_ID
+      secretKey: AGENT0_CODING_CHANNEL_ID
+    - name: AGENT0_ADMIN_CHANNEL_ID
+      secretKey: AGENT0_ADMIN_CHANNEL_ID
+    - name: LINEAR_TEAM_ID
+      secretKey: LINEAR_TEAM_ID
+
+slackBot2:
+  enabled: true
+  env:
+    NATS_URL: "nats://localhost:4222"
+    BOT_ID: "bot2"
+    OLLAMA_URL: "http://agent0-ollama:11434"
+    RBAC_MODE: "enforce"
+    RBAC_BASE_ROLE: "user"
+    RBAC_ADMIN_ROLE: "admin"
+  secretEnv:
+    - name: SLACK_BOT_TOKEN_BOT2
+      secretKey: SLACK_BOT_TOKEN_BOT2
+    - name: SLACK_BOT_TOKEN
+      secretKey: SLACK_BOT_TOKEN_BOT2
+    - name: SLACK_SIGNING_SECRET_BOT2
+      secretKey: SLACK_SIGNING_SECRET_BOT2
+    - name: SLACK_APP_TOKEN_BOT2
+      secretKey: SLACK_APP_TOKEN_BOT2
+    - name: AGENT0_AUTHORIZATION_CHANNEL_ID
+      secretKey: AGENT0_AUTHORIZATION_CHANNEL_ID
+    - name: AGENT0_CODING_CHANNEL_ID
+      secretKey: AGENT0_CODING_CHANNEL_ID
+    - name: AGENT0_ADMIN_CHANNEL_ID
+      secretKey: AGENT0_ADMIN_CHANNEL_ID
+    - name: LINEAR_TEAM_ID
+      secretKey: LINEAR_TEAM_ID
+
+resources:
+  daemon:
+    requests:
+      cpu: "500m"
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  slack:
+    requests:
+      cpu: "100m"
+      memory: 256Mi
+    limits:
+      cpu: "500m"
+      memory: 512Mi
+  nats:
+    requests:
+      cpu: "100m"
+      memory: 128Mi
+    limits:
+      cpu: "500m"
+      memory: 256Mi
+  dind:
+    requests:
+      cpu: "500m"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 4Gi
+
+ollamaDeployment:
+  enabled: true
+  image:
+    tag: "0.15.5-rc4"
+  env:
+    OLLAMA_NUM_PARALLEL: "6"
+    OLLAMA_MAX_LOADED_MODELS: "2"
+    OLLAMA_FLASH_ATTENTION: "true"
+  persistence:
+    enabled: true
+    s3:
+      enabled: true
+      bucketName: "ollama-models-320"
+      accessMode: ReadWriteMany
+      prefix: "/"
+      mountOptions:
+        - allow-other
+        - region us-east-2
+        - prefix models/
+        - aws-max-attempts 10
+        - metadata-ttl 120
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: group
+                operator: In
+                values: ["gpu"]
+              - key: karpenter.k8s.aws/instance-size
+                operator: In
+                values: ["xlarge"]
+  resources:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+    limits:
+      memory: 8Gi
+      nvidia.com/gpu: "1"
+
+# Memory service (separate pod)
+memoryService:
+  enabled: true
+  repoUrl: "https://github.com/fanatics-live/agent0-memory.git"
+  env:
+    MEMORY_INGESTION_ENABLED: "false"
+    MEMORY_PATH: "/memory"
+    QMD_COLLECTION_NAME: "agent0-memory"
+    MEMORY_CONFIDENCE_THRESHOLD: "0.5"
+    MEMORY_MAX_RESULTS: "5"
+    MEMORY_STORE_RAW: "true"
+    MEMORY_GIT_ENABLED: "true"
+    OLLAMA_URL: "http://agent0-ollama:11434"
+    OLLAMA_GUARD_MODEL: "llama3.2:3b"
+    GUARD_ENABLED: "true"
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: gp3
+  resources:
+    requests:
+      cpu: "500m"
+      memory: 4Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi

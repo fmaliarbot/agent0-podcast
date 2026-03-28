@@ -1,0 +1,3 @@
+#!/bin/sh
+# Read raw Slack chat file — model runs: memory-read-raw "slack/raw/incidents/incident-name.json"
+exec node "$(dirname "$0")/memory-read-raw-cli.cjs" "$@"

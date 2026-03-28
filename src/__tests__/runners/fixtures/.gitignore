@@ -1,0 +1,3 @@
+# Ignore test run directories (created during tests)
+test-run-*
+codex-test-*

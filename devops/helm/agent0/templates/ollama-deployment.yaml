@@ -1,0 +1,146 @@
+{{- if .Values.ollamaDeployment.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agent0.fullname" . }}-ollama
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+spec:
+  replicas: {{ .Values.ollamaDeployment.replicaCount | default 1 }}
+  {{- with .Values.ollamaDeployment.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "agent0.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ollama
+  template:
+    metadata:
+      labels:
+        {{- include "agent0.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: ollama
+    spec:
+      {{- if and .Values.ollamaDeployment.persistence.enabled .Values.ollamaDeployment.persistence.ensureModel }}
+      initContainers:
+        - name: ensure-model
+          image: "{{ .Values.ollamaDeployment.image.repository }}:{{ .Values.ollamaDeployment.image.tag }}"
+          imagePullPolicy: {{ .Values.ollamaDeployment.image.pullPolicy | default "IfNotPresent" }}
+          env:
+            - name: OLLAMA_MODEL
+              value: "{{ .Values.ollamaDeployment.persistence.ensureModelName }}"
+            {{- if .Values.ollamaDeployment.persistence.s3.enabled }}
+            - name: OLLAMA_MODELS
+              value: /ollama-models
+            {{- end }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Checking if model ${OLLAMA_MODEL} exists..."
+              if ollama list 2>/dev/null | grep -q "${OLLAMA_MODEL}"; then
+                echo "Model ${OLLAMA_MODEL} already exists, skipping pull"
+              else
+                echo "Model ${OLLAMA_MODEL} not found, pulling..."
+                ollama serve &
+                SERVER_PID=$!
+                # Wait for server to be ready
+                for i in $(seq 1 30); do
+                  if curl -sf http://localhost:11434/api/tags > /dev/null 2>&1; then
+                    break
+                  fi
+                  echo "Waiting for Ollama server... ($i/30)"
+                  sleep 2
+                done
+                ollama pull "${OLLAMA_MODEL}"
+                echo "Model pull complete"
+                kill $SERVER_PID 2>/dev/null || true
+                wait $SERVER_PID 2>/dev/null || true
+              fi
+          {{- if .Values.ollamaDeployment.persistence.s3.enabled }}
+          volumeMounts:
+            - name: ollama-data
+              mountPath: /ollama-models
+            - name: ollama-home
+              mountPath: /root/.ollama
+          {{- else }}
+          volumeMounts:
+            - name: ollama-data
+              mountPath: /root/.ollama
+          {{- end }}
+      {{- end }}
+      containers:
+        - name: ollama
+          image: "{{ .Values.ollamaDeployment.image.repository }}:{{ .Values.ollamaDeployment.image.tag }}"
+          imagePullPolicy: {{ .Values.ollamaDeployment.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            - name: http
+              containerPort: 11434
+              protocol: TCP
+          env:
+          {{- if and .Values.ollamaDeployment.persistence.enabled .Values.ollamaDeployment.persistence.s3.enabled }}
+            - name: OLLAMA_MODELS
+              value: /ollama-models
+          {{- end }}
+          {{- range $key, $value := .Values.ollamaDeployment.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+          {{- end }}
+          {{- with .Values.ollamaDeployment.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.ollamaDeployment.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if or .Values.ollamaDeployment.persistence.enabled .Values.ollamaDeployment.volumeMounts }}
+          volumeMounts:
+            {{- if .Values.ollamaDeployment.persistence.enabled }}
+            {{- if .Values.ollamaDeployment.persistence.s3.enabled }}
+            - name: ollama-data
+              mountPath: /ollama-models
+            - name: ollama-home
+              mountPath: /root/.ollama
+            {{- else }}
+            - name: ollama-data
+              mountPath: /root/.ollama
+            {{- end }}
+            {{- end }}
+            {{- with .Values.ollamaDeployment.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- with .Values.ollamaDeployment.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- if or .Values.ollamaDeployment.persistence.enabled .Values.ollamaDeployment.volumes }}
+      volumes:
+        {{- if .Values.ollamaDeployment.persistence.enabled }}
+        - name: ollama-data
+          persistentVolumeClaim:
+            claimName: {{ include "agent0.fullname" . }}-ollama-data
+        {{- if .Values.ollamaDeployment.persistence.s3.enabled }}
+        - name: ollama-home
+          emptyDir: {}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.ollamaDeployment.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.ollamaDeployment.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ollamaDeployment.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ollamaDeployment.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

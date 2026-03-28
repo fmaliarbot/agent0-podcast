@@ -1,0 +1,391 @@
+---
+# =============================================================================
+# Agent0 Server Provisioning Playbook
+# =============================================================================
+#
+# Usage (via CircleCI - recommended):
+#   Triggered automatically by CircleCI deploy workflow
+#   Inventory is dynamically generated from Terraform output
+#
+# Usage (manual):
+#   export GITHUB_APP_ID=123456
+#   export GITHUB_APP_PRIVATE_KEY="$(cat agent0-app.pem | base64)"
+#   export GITHUB_APP_INSTALLATION_ID=12345678
+#   ansible-playbook -i inventory provision.yml
+#
+# Requirements:
+#   - SSH access to target server
+#   - GitHub App credentials (GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_INSTALLATION_ID)
+#     OR legacy GITHUB_TOKEN for backward compat
+#   - NATS credentials (copied separately by CircleCI)
+
+- name: Provision Agent0 Investigation Server
+  hosts: agent0
+  become: true
+  vars:
+    ansible_user: ubuntu
+    home_dir: "/home/{{ ansible_user }}"
+
+    # GitHub App credentials — token generated at provision time
+    github_app_id: "{{ GITHUB_APP_ID | default(lookup('env', 'GITHUB_APP_ID'), true) }}"
+    github_app_private_key: "{{ GITHUB_APP_PRIVATE_KEY | default(lookup('env', 'GITHUB_APP_PRIVATE_KEY'), true) }}"
+    github_app_installation_id: "{{ GITHUB_APP_INSTALLATION_ID | default(lookup('env', 'GITHUB_APP_INSTALLATION_ID'), true) }}"
+    # Fallback: legacy static token
+    github_token_fallback: "{{ GITHUB_TOKEN | default(lookup('env', 'GITHUB_TOKEN'), true) }}"
+
+    # Repos to clone
+    main_repo: "live-api"
+    linked_repos:
+      - "live-web"
+      - "live-os"
+      - "back-office-go"
+      - "pwcc"
+
+    # Agent0 repo (this repo) - branch can be overridden from CircleCI
+    agent0_repo: "agent0"
+    agent0_branch: "{{ agent0_branch | default('main') }}"
+
+    # Paths
+    repos_dir: "{{ home_dir }}"
+    agent0_dir: "{{ home_dir }}/agent0"
+    live_api_dir: "{{ home_dir }}/live-api"
+    claude_config_dir: "{{ home_dir }}/.claude"
+    nats_config_dir: "{{ home_dir }}/.nats"
+
+    # Application
+    max_worktrees: 10
+    claude_model: "opus"
+
+  tasks:
+    # =========================================================================
+    # System Dependencies
+    # =========================================================================
+
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install system dependencies
+      apt:
+        name:
+          - git
+          - curl
+          - jq
+          - unzip
+          - build-essential
+          - mariadb-client
+          - postgresql-client
+          - ruby
+          - ruby-dev
+          - openssh-client
+          - awscli
+        state: present
+
+    # =========================================================================
+    # Node.js 20
+    # =========================================================================
+
+    - name: Install Node.js 20
+      shell: |
+        curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+        apt-get install -y nodejs
+      args:
+        creates: /usr/bin/node
+
+    - name: Install global npm packages
+      npm:
+        name: "{{ item }}"
+        global: yes
+      loop:
+        - pnpm
+        - ts-node
+        - typescript
+
+    # =========================================================================
+    # ejson
+    # =========================================================================
+
+    - name: Install ejson
+      shell: |
+        gem install ejson
+      args:
+        creates: /usr/local/bin/ejson
+
+    - name: Create ejson keys directory
+      file:
+        path: /opt/ejson/keys
+        state: directory
+        mode: '0700'
+        owner: root
+        group: root
+
+    # =========================================================================
+    # Claude CLI
+    # =========================================================================
+
+    - name: Install Claude CLI
+      become_user: "{{ ansible_user }}"
+      shell: |
+        curl -fsSL https://claude.ai/install.sh | sh
+      args:
+        creates: "{{ home_dir }}/.claude/bin/claude"
+      environment:
+        HOME: "{{ home_dir }}"
+
+    - name: Add Claude to PATH
+      become_user: "{{ ansible_user }}"
+      lineinfile:
+        path: "{{ home_dir }}/.bashrc"
+        line: 'export PATH="$HOME/.claude/bin:$PATH"'
+        create: yes
+
+    # =========================================================================
+    # GitHub App Token Generation
+    # =========================================================================
+
+    - name: Generate GitHub App installation token
+      shell: |
+        # Generate JWT (RS256) from App credentials
+        NOW=$(date +%s)
+        IAT=$((NOW - 60))
+        EXP=$((NOW + 600))
+        b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+        HEADER=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+        PAYLOAD=$(printf '{"iss":"%s","iat":%d,"exp":%d}' "{{ github_app_id }}" "$IAT" "$EXP" | b64url)
+        KEY_FILE=$(mktemp)
+        printf '%s' "{{ github_app_private_key }}" | base64 -d > "$KEY_FILE"
+        chmod 600 "$KEY_FILE"
+        SIGNATURE=$(printf '%s.%s' "$HEADER" "$PAYLOAD" | openssl dgst -sha256 -sign "$KEY_FILE" -binary | b64url)
+        rm -f "$KEY_FILE"
+        JWT="${HEADER}.${PAYLOAD}.${SIGNATURE}"
+        # Request installation access token
+        curl -s -X POST \
+          -H "Authorization: Bearer ${JWT}" \
+          -H "Accept: application/vnd.github+json" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          "https://api.github.com/app/installations/{{ github_app_installation_id }}/access_tokens" \
+          | grep -o '"token":"[^"]*"' | head -1 | cut -d'"' -f4
+      register: github_app_token_result
+      when: github_app_id | length > 0 and github_app_private_key | length > 0
+      no_log: true
+
+    - name: Set GitHub token fact
+      set_fact:
+        github_token: "{{ github_app_token_result.stdout | default(github_token_fallback, true) }}"
+      no_log: true
+
+    - name: Set repo base URL
+      set_fact:
+        repo_base_url: "https://{{ github_token }}@github.com/fanatics-live"
+      no_log: true
+
+    # =========================================================================
+    # Clone Repositories
+    # =========================================================================
+
+    - name: Clone main repo (live-api)
+      become_user: "{{ ansible_user }}"
+      git:
+        repo: "{{ repo_base_url }}/{{ main_repo }}.git"
+        dest: "{{ live_api_dir }}"
+        version: main
+        force: no
+      environment:
+        GIT_TERMINAL_PROMPT: '0'
+
+    - name: Clone linked repos
+      become_user: "{{ ansible_user }}"
+      git:
+        repo: "{{ repo_base_url }}/{{ item }}.git"
+        dest: "{{ repos_dir }}/{{ item }}"
+        version: main
+        force: no
+      loop: "{{ linked_repos }}"
+      environment:
+        GIT_TERMINAL_PROMPT: '0'
+
+    - name: Clone agent0 repo
+      become_user: "{{ ansible_user }}"
+      git:
+        repo: "{{ repo_base_url }}/{{ agent0_repo }}.git"
+        dest: "{{ agent0_dir }}"
+        version: "{{ agent0_branch }}"
+        force: yes
+      environment:
+        GIT_TERMINAL_PROMPT: '0'
+
+    # =========================================================================
+    # Install Agent0 Dependencies
+    # =========================================================================
+
+    - name: Install agent0 dependencies
+      become_user: "{{ ansible_user }}"
+      shell: |
+        cd {{ agent0_dir }}
+        npm install
+        npm run build
+      args:
+        executable: /bin/bash
+
+    # =========================================================================
+    # Configuration Directories
+    # =========================================================================
+
+    - name: Create Claude config directory
+      become_user: "{{ ansible_user }}"
+      file:
+        path: "{{ claude_config_dir }}"
+        state: directory
+        mode: '0700'
+
+    - name: Create NATS config directory
+      become_user: "{{ ansible_user }}"
+      file:
+        path: "{{ nats_config_dir }}"
+        state: directory
+        mode: '0700'
+
+    # =========================================================================
+    # MCP Configuration for Claude (Datadog)
+    # =========================================================================
+
+    - name: Create MCP config for Claude (Datadog + Figma)
+      become_user: "{{ ansible_user }}"
+      copy:
+        dest: "{{ claude_config_dir }}/mcp.json"
+        mode: '0600'
+        content: |
+          {
+            "mcpServers": {
+              "datadog": {
+                "command": "npx",
+                "args": ["-y", "@anthropic-ai/mcp-server-datadog"],
+                "env": {
+                  "DD_API_KEY": "${DD_API_KEY}",
+                  "DD_APP_KEY": "${DD_APP_KEY}",
+                  "DD_SITE": "datadoghq.com"
+                }
+              },
+              "figma": {
+                "url": "https://mcp.figma.com/mcp"
+              }
+            }
+          }
+
+    # =========================================================================
+    # Environment Configuration
+    # =========================================================================
+
+    - name: Create agent0 environment file
+      become_user: "{{ ansible_user }}"
+      copy:
+        dest: "{{ agent0_dir }}/.env"
+        mode: '0600'
+        content: |
+          # NATS Configuration
+          NATS_URL=nats://connect.ngs.global
+          NATS_CREDENTIALS={{ nats_config_dir }}/agent0.creds
+
+          # Repo Paths
+          MAIN_REPO_PATH={{ live_api_dir }}
+          WORKTREE_BASE_PATH={{ repos_dir }}
+
+          # Claude Configuration
+          CLAUDE_MODEL={{ claude_model }}
+          MCP_CONFIG_PATH={{ claude_config_dir }}/mcp.json
+          MAX_WORKTREES={{ max_worktrees }}
+
+          # Slack (loaded from AWS Secrets Manager)
+          # AWS_SECRET_ID=agent0/production
+
+    # =========================================================================
+    # Systemd Service
+    # =========================================================================
+
+    - name: Create agent0 daemon systemd service
+      copy:
+        dest: /etc/systemd/system/agent0-daemon.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Agent0 Investigation Daemon
+          After=network.target
+
+          [Service]
+          Type=simple
+          User={{ ansible_user }}
+          WorkingDirectory={{ agent0_dir }}
+          ExecStart=/usr/bin/node {{ agent0_dir }}/dist/daemon/index.js
+          Restart=on-failure
+          RestartSec=10
+          StandardOutput=journal
+          StandardError=journal
+          Environment=NODE_ENV=production
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Create agent0 slack bot systemd service
+      copy:
+        dest: /etc/systemd/system/agent0-slack.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Agent0 Slack Bot
+          After=network.target
+
+          [Service]
+          Type=simple
+          User={{ ansible_user }}
+          WorkingDirectory={{ agent0_dir }}
+          ExecStart=/usr/bin/node {{ agent0_dir }}/dist/slack/app.js
+          Restart=on-failure
+          RestartSec=10
+          StandardOutput=journal
+          StandardError=journal
+          Environment=NODE_ENV=production
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes
+
+    # Note: Services are not started automatically
+    # Start manually after configuring secrets:
+    #   sudo systemctl start agent0-daemon
+    #   sudo systemctl start agent0-slack
+
+    # =========================================================================
+    # Final Setup Instructions
+    # =========================================================================
+
+    - name: Show setup completion message
+      debug:
+        msg:
+          - "=============================================="
+          - "Agent0 Server Provisioning Complete!"
+          - "=============================================="
+          - ""
+          - "Next steps:"
+          - ""
+          - "1. Copy ejson keys to /opt/ejson/keys/"
+          - "2. Copy secrets files to {{ live_api_dir }}/"
+          - "   - secrets.local.ejson"
+          - "   - secrets.ejson"
+          - "   - secrets_collect.ejson"
+          - ""
+          - "3. Copy NATS credentials to {{ nats_config_dir }}/agent0.creds"
+          - ""
+          - "4. Set Datadog keys in environment or AWS Secrets Manager"
+          - ""
+          - "5. Start the services:"
+          - "   sudo systemctl start agent0-daemon"
+          - "   sudo systemctl start agent0-slack"
+          - ""
+          - "6. Check logs:"
+          - "   journalctl -u agent0-daemon -f"
+          - "   journalctl -u agent0-slack -f"
+          - "=============================================="

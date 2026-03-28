@@ -1,0 +1,143 @@
+name: Deploy PR to Dev
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types:
+      - labeled
+      - synchronize
+      - closed
+
+concurrency:
+  group: deploy-agent0-dev
+  cancel-in-progress: true
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-2
+  AWS_ACCOUNT_ID_ECR: 855995906066
+  AWS_ACCOUNT_ID_DEV: 334500011320
+  EKS_DEV_CLUSTER_NAME: fanatics-dev
+
+jobs:
+  docker_build:
+    name: Build and Push Docker Image
+    if: contains(github.event.pull_request.labels.*.name, 'dockerbuild')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image-tag: dev-${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: us-east-2
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID_ECR }}:role/githubDeployer
+          role-session-name: agent0-ecr-push
+
+      - name: Login to ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Check if image exists
+        id: check-image
+        run: |
+          IMAGE="${{ steps.login-ecr.outputs.registry }}/fanatics-live/agent0:dev-${{ github.event.pull_request.head.sha || github.sha }}"
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build and push Docker image
+        if: steps.check-image.outputs.exists == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/fanatics-live/agent0:dev-${{ github.event.pull_request.head.sha || github.sha }}
+          cache-from: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/fanatics-live/agent0:cache
+          cache-to: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/fanatics-live/agent0:cache,mode=max
+          build-args: |
+            COMMIT_HASH=${{ github.event.pull_request.head.sha || github.sha }}
+
+  deploy:
+    name: Deploy PR to Dev
+    runs-on: ubuntu-latest
+    needs: docker_build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID_DEV }}:role/githubDeployer
+          role-session-name: agent0-eks-deploy
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --name ${{ env.EKS_DEV_CLUSTER_NAME }} --region ${{ env.AWS_REGION }}
+
+      - name: Clear stuck Helm release
+        run: |
+          STATUS=$(helm status agent0 -n agent0 -o json 2>/dev/null | jq -r '.info.status' 2>/dev/null || echo "not-found")
+          echo "Current Helm release status: ${STATUS}"
+          if [[ "$STATUS" == pending-* ]]; then
+            echo "Release stuck in ${STATUS} — clearing pending state so upgrade can proceed"
+            # Delete the pending release secret directly instead of rolling back
+            # (rollback deploys the old version with --wait, which is slow and unnecessary
+            # since we're about to upgrade to a new version anyway)
+            PENDING_SECRET=$(kubectl get secrets -n agent0 -l name=agent0,status=pending-upgrade -o name 2>/dev/null | head -1)
+            if [[ -n "$PENDING_SECRET" ]]; then
+              kubectl delete "$PENDING_SECRET" -n agent0
+              echo "Deleted pending-upgrade secret"
+            else
+              # Fallback: if no pending-upgrade secret, try pending-install
+              PENDING_SECRET=$(kubectl get secrets -n agent0 -l name=agent0,status=pending-install -o name 2>/dev/null | head -1)
+              if [[ -n "$PENDING_SECRET" ]]; then
+                kubectl delete "$PENDING_SECRET" -n agent0
+                echo "Deleted pending-install secret"
+              else
+                echo "No pending secret found — trying rollback as fallback"
+                LAST_GOOD=$(helm history agent0 -n agent0 -o json | jq -r '[.[] | select(.status == "deployed")] | last | .revision')
+                if [[ -n "$LAST_GOOD" && "$LAST_GOOD" != "null" ]]; then
+                  helm rollback agent0 "$LAST_GOOD" -n agent0 --no-hooks
+                fi
+              fi
+            fi
+          fi
+
+      - name: Deploy with Helm
+        run: |
+          IMAGE_TAG="${{ needs.docker_build.outputs.image-tag }}"
+          echo "Deploying image tag: ${IMAGE_TAG}"
+          helm upgrade --install agent0 ./devops/helm/agent0 \
+            -f ./devops/helm/values.dev.yaml \
+            --set image.tag="${IMAGE_TAG}" \
+            --namespace agent0 \
+            --wait --timeout 15m
+
+      - name: Verify deployment
+        run: |
+          kubectl get pods -n agent0 -l app.kubernetes.io/name=agent0
+          kubectl rollout status deployment/agent0 -n agent0 --timeout=15m
+
+      - name: Get pod logs
+        run: |
+          sleep 5
+          POD=$(kubectl get pods -n agent0 -l app.kubernetes.io/name=agent0 --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}')
+          echo "Latest pod: ${POD}"
+          kubectl logs "${POD}" -n agent0 --all-containers --tail=100

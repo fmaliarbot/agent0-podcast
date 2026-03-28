@@ -1,0 +1,4 @@
+#!/bin/sh
+# Memory save CLI wrapper — model runs: memory-save "text to remember" --user-id SLACK_ID --user-name NAME
+# Add --forget to remove an entry instead of adding it
+exec node "$(dirname "$0")/memory-save-cli.cjs" "$@"

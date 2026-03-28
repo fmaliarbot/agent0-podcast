@@ -1,0 +1,54 @@
+{
+  "display_information": {
+    "name": "Agent0",
+    "description": "domo arigato",
+    "background_color": "#0f49f7"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "agent0",
+      "always_online": true
+    }
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": [
+        "app_mentions:read",
+        "bookmarks:read",
+        "channels:history",
+        "channels:join",
+        "channels:read",
+        "chat:write",
+        "files:read",
+        "groups:history",
+        "groups:read",
+        "im:history",
+        "im:read",
+        "links:read",
+        "links:write",
+        "metadata.message:read",
+        "mpim:history",
+        "users:read",
+        "users:read.email",
+        "files:write"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "bot_events": [
+        "app_mention",
+        "link_shared",
+        "message.channels",
+        "message.im",
+        "message_metadata_posted"
+      ]
+    },
+    "interactivity": {
+      "is_enabled": true
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}

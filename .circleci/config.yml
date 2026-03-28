@@ -1,0 +1,180 @@
+version: 2.1
+
+orbs:
+  aws-cli: circleci/aws-cli@5
+  aws-ecr: circleci/aws-ecr@9
+  helm: circleci/helm@3
+  kubernetes: circleci/kubernetes@2
+
+workflows:
+  development-deploy:
+    jobs:
+      - build-and-push:
+          name: Development - Build image
+          image-tag-prefix: dev
+          docker-file: Dockerfile
+          context:
+            - aws_contexts
+            - build_contexts
+          filters:
+            branches:
+              only:
+                - main
+      - helm-deploy:
+          name: Development Deploy
+          aws-region: us-east-2
+          cluster-name: fanatics-dev
+          image-tag-prefix: dev
+          values-file: values.dev.yaml
+          namespace: agent0
+          watch-timeout: 15m
+          requires:
+            - Development - Build image
+          context:
+            - dev_aws_contexts
+
+  production-deploy:
+    jobs:
+      - hold:
+          name: Approval
+          type: approval
+          filters:
+            branches:
+              only:
+                - main
+      - build-and-push:
+          name: Production - Build image
+          image-tag-prefix: main
+          docker-file: Dockerfile
+          context:
+            - aws_contexts
+            - build_contexts
+          filters:
+            branches:
+              only:
+                - main
+          requires:
+            - Approval
+      - helm-deploy:
+          name: Production Deploy
+          aws-region: us-west-2
+          cluster-name: fanatics-prod
+          image-tag-prefix: main
+          values-file: values.prod.yaml
+          namespace: agent0
+          watch-timeout: 15m
+          requires:
+            - Production - Build image
+          context:
+            - production_aws_contexts
+
+jobs:
+  helm-deploy:
+    docker:
+      - image: cimg/base:current
+    parameters:
+      aws-region:
+        description: AWS region for the EKS cluster
+        type: string
+      cluster-name:
+        description: Name of the EKS cluster
+        type: string
+      image-tag-prefix:
+        description: Image tag prefix (dev or main)
+        type: string
+      values-file:
+        description: Helm values file for the environment
+        type: string
+      namespace:
+        description: Kubernetes namespace
+        type: string
+      watch-timeout:
+        description: Timeout for watching deployment rollout
+        type: string
+        default: "5m"
+    steps:
+      - checkout
+      - aws-cli/setup:
+          aws_access_key_id: AWS_ACCESS_KEY_ID
+          aws_secret_access_key: AWS_SECRET_ACCESS_KEY
+          region: << parameters.aws-region >>
+      - kubernetes/install_kubectl:
+          kubectl_version: v1.34.0
+      - helm/install_helm_client:
+          version: v3.20.0
+      - run:
+          name: Update kubeconfig for EKS cluster
+          command: |
+            aws eks update-kubeconfig --region << parameters.aws-region >> --name << parameters.cluster-name >>
+      - run:
+          name: Deploy with Helm
+          command: |
+            IMAGE_TAG="<< parameters.image-tag-prefix >>-${CIRCLE_SHA1}"
+            echo "Deploying image tag: ${IMAGE_TAG}"
+            helm upgrade --install agent0 ./devops/helm/agent0 \
+              -f ./devops/helm/<< parameters.values-file >> \
+              --set image.tag="${IMAGE_TAG}" \
+              --namespace << parameters.namespace >> \
+              --wait --timeout << parameters.watch-timeout >>
+      - run:
+          name: Verify deployment
+          command: |
+            kubectl get pods -n << parameters.namespace >> -l app.kubernetes.io/name=agent0
+            kubectl rollout status deployment/agent0 -n << parameters.namespace >> --timeout=<< parameters.watch-timeout >>
+      - run:
+          name: Get pod logs
+          command: |
+            sleep 5
+            POD=$(kubectl get pods -n << parameters.namespace >> -l app.kubernetes.io/name=agent0 --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}')
+            echo "Latest pod: ${POD}"
+            kubectl logs "${POD}" -n << parameters.namespace >> --all-containers --tail=100
+
+  build-and-push:
+    docker:
+      - image: cimg/base:current
+    parameters:
+      image-tag-prefix:
+        description: The prefix of image's tag
+        type: string
+      docker-file:
+        description: Which file should be used
+        type: string
+        default: Dockerfile
+      docker-file-path:
+        description: Path to Dockerfile in repository
+        type: string
+        default: .
+    steps:
+      - aws-cli/setup:
+          aws_access_key_id: AWS_ACCESS_KEY_ID
+          aws_secret_access_key: AWS_SECRET_ACCESS_KEY
+          region: us-east-2
+      - run:
+          name: Check if image exists
+          command: |
+            IMAGE_TAG="<< parameters.image-tag-prefix >>-${CIRCLE_SHA1}"
+            if aws ecr describe-images \
+              --repository-name fanatics-live/agent0 \
+              --image-ids imageTag="$IMAGE_TAG" \
+              --region us-east-2 >/dev/null 2>&1; then
+              echo "Image exists — skipping job."
+              circleci step halt
+            fi
+      - setup_remote_docker:
+          docker_layer_caching: true
+      - aws-ecr/build_and_push_image:
+          account_id: ${AWS_ACCOUNT_ID}
+          auth:
+            - aws-cli/setup:
+                role_arn: ${AWS_ROLE_ARN}
+                role_session_name: "ecr-push"
+                region: us-east-2
+          dockerfile: << parameters.docker-file >>
+          extra_build_args: '--build-arg COMMIT_HASH=${CIRCLE_SHA1}'
+          no_output_timeout: 15m
+          path: << parameters.docker-file-path >>
+          platform: linux/amd64
+          push_image: true
+          region: us-east-2
+          repo: fanatics-live/agent0
+          tag: << parameters.image-tag-prefix >>-${CIRCLE_SHA1}

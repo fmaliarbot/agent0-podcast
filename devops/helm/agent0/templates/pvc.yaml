@@ -1,0 +1,122 @@
+{{- if .Values.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent0.fullname" . }}-data
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - {{ .Values.persistence.accessMode | default "ReadWriteOnce" }}
+  storageClassName: {{ .Values.persistence.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+{{- end }}
+---
+{{- if .Values.logsPersistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent0.fullname" . }}-logs
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - {{ .Values.logsPersistence.accessMode | default "ReadWriteOnce" }}
+  storageClassName: {{ .Values.logsPersistence.storageClass | default "gp3" }}
+  resources:
+    requests:
+      storage: {{ .Values.logsPersistence.size | default "5Gi" }}
+{{- end }}
+---
+{{- if and .Values.dind.enabled .Values.dind.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent0.fullname" . }}-docker-storage
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.dind.persistence.storageClass | default "gp3" }}
+  resources:
+    requests:
+      storage: {{ .Values.dind.persistence.size | default "30Gi" }}
+{{- end }}
+---
+{{- if and .Values.ollamaDeployment.enabled .Values.ollamaDeployment.persistence.enabled }}
+{{- if .Values.ollamaDeployment.persistence.s3.enabled }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ include "agent0.fullname" . }}-ollama-data
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  capacity:
+    storage: {{ .Values.ollamaDeployment.persistence.size }}
+  accessModes:
+    - {{ .Values.ollamaDeployment.persistence.s3.accessMode | default "ReadWriteMany" }}
+  csi:
+    driver: s3.csi.aws.com
+    volumeHandle: {{ include "agent0.fullname" . }}-ollama-s3
+    volumeAttributes:
+      bucketName: {{ .Values.ollamaDeployment.persistence.s3.bucketName }}
+      {{- if .Values.ollamaDeployment.persistence.s3.prefix }}
+      prefix: {{ .Values.ollamaDeployment.persistence.s3.prefix }}
+      {{- end }}
+  {{- with .Values.ollamaDeployment.persistence.s3.mountOptions }}
+  mountOptions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent0.fullname" . }}-ollama-data
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - {{ .Values.ollamaDeployment.persistence.s3.accessMode | default "ReadWriteMany" }}
+  storageClassName: ""
+  volumeName: {{ include "agent0.fullname" . }}-ollama-data
+  resources:
+    requests:
+      storage: {{ .Values.ollamaDeployment.persistence.size }}
+{{- else }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent0.fullname" . }}-ollama-data
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - {{ .Values.ollamaDeployment.persistence.accessMode | default "ReadWriteOnce" }}
+  {{- if .Values.ollamaDeployment.persistence.storageClass }}
+  storageClassName: {{ .Values.ollamaDeployment.persistence.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.ollamaDeployment.persistence.size }}
+{{- end }}
+{{- end }}
+---
+{{- if and .Values.memoryService.enabled .Values.memoryService.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent0.fullname" . }}-memory-data
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - {{ .Values.memoryService.persistence.accessMode | default "ReadWriteOnce" }}
+  storageClassName: {{ .Values.memoryService.persistence.storageClass | default "gp3" }}
+  resources:
+    requests:
+      storage: {{ .Values.memoryService.persistence.size | default "10Gi" }}
+{{- end }}

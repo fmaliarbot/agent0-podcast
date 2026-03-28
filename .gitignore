@@ -1,0 +1,73 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment
+.env
+.env.local
+.env.patrol
+*.creds
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Claude Code local config
+.claude/
+!templates/**/.claude/
+
+# Worktree config (local overrides, root-level only — not templates/)
+.worktree.config.local
+!templates/**/.worktree.config.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Test coverage
+coverage/
+
+# Secrets
+secrets*.ejson
+!secrets.example.ejson
+*.pem
+*.key
+*.creds
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+terraform.tfvars
+crash.log
+
+# Ansible
+devops/ansible/inventory.ini
+coordinator-state.json
+
+# Symlinked external repos (root-level only, not templates/)
+/infra
+/back-office-go
+/live-api
+/live-os
+/live-web
+/plans
+/pwcc
+/umbrella
+/fanatics-live-ios
+/fanatics-live-android
+/sensu
+/fanatics-botnet
+/data-dbt-airflow
+/agentskills
+
+test-memories/

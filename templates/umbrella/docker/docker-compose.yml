@@ -1,0 +1,14 @@
+name: umbrella-dev
+services:
+  umbrella:
+    build:
+      context: /repos/umbrella/.cursor
+      dockerfile: Dockerfile
+    container_name: umbrella-dev
+    privileged: true
+    volumes:
+      - /repos/umbrella:/repos/umbrella
+    working_dir: /repos/umbrella
+    environment:
+      - UMBRELLA_SOPS_AGE_KEY=${UMBRELLA_SOPS_AGE_KEY:-}
+    command: ["sleep", "infinity"]

@@ -1,0 +1,20 @@
+# =============================================================================
+# Agent0 Terraform Variables
+# =============================================================================
+# Copy this file to terraform.tfvars and customize as needed
+
+aws_region       = "us-east-2"
+environment      = "development"
+
+# EC2 Instance
+instance_type    = "m6i.large"    # 2 vCPU, 8GB RAM - good for Claude
+key_name         = "bastion-development"
+root_volume_size = 100            # GB - space for repos + worktrees
+
+# VPC (use existing fanatics-live VPC)
+vpc_name         = "fanatics-live"
+subnet_name      = "fanatics-live-public-us-east-2a"
+
+# Application
+max_worktrees    = 10
+nats_url         = "nats://connect.ngs.global"

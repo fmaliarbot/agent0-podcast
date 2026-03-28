@@ -1,0 +1,15 @@
+{
+  "name": "nightly-synthesis",
+  "cron": "0 4 * * *",
+  "timezone": "UTC",
+  "prompt": "Run the nightly context synthesis to refresh Agent0's operational context. Execute: node /app/scripts/memory-synthesis-cli.cjs\n\nParse the JSON output and format a summary:\n- If diff.added has items, list them under **Added**\n- If diff.removed has items, list them under **Removed**\n- Show diff.unchanged count as **Unchanged: N items carried over**\n- Show sessionCount and slackSummaryCount as inputs\n- Show tokensGenerated and durationMs\n- If success is false, report the error\n\nKeep the summary concise — this is an admin notification, not a report.",
+  "app": "agent0",
+  "channel": "ADMIN_CHANNEL_ID_HERE",
+  "botId": "bot2",
+  "model": "sonnet",
+  "resultDisplay": "root",
+  "createdBy": "ADMIN_USER_ID_HERE",
+  "createdByName": "admin",
+  "createdAt": "2026-03-18T00:00:00Z",
+  "enabled": true
+}

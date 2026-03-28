@@ -1,0 +1,264 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agent0.fullname" . }}
+  labels:
+    {{- include "agent0.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "agent0.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "agent0.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: daemon
+    spec:
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        {{- if .Values.nats.enabled }}
+        # NATS native sidecar — starts and becomes ready before all regular containers
+        - name: nats
+          restartPolicy: Always
+          image: {{ .Values.nats.image }}
+          ports:
+            - containerPort: {{ .Values.nats.port }}
+          startupProbe:
+            tcpSocket:
+              port: {{ .Values.nats.port }}
+            initialDelaySeconds: 1
+            periodSeconds: 1
+            failureThreshold: 10
+          readinessProbe:
+            tcpSocket:
+              port: {{ .Values.nats.port }}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources.nats | nindent 12 }}
+        {{- end }}
+
+        {{- if .Values.dind.enabled }}
+        # DinD native sidecar — starts and becomes ready before regular containers
+        - name: dind
+          restartPolicy: Always
+          image: {{ .Values.dind.image }}
+          securityContext:
+            privileged: true
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: "/certs"
+            - name: DOCKER_TLS_SAN
+              value: "DNS:localhost,DNS:docker"
+          startupProbe:
+            exec:
+              command: ["docker", "info"]
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            failureThreshold: 15
+          volumeMounts:
+            - name: docker-storage
+              mountPath: /var/lib/docker
+            - name: docker-certs
+              mountPath: /certs/client
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: /repos
+              subPath: repos
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources.dind | nindent 12 }}
+        {{- end }}
+
+        # Init: clone repos, install deps, configure environment
+        - name: init-repos
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/docker-init.sh"]
+          env:
+            {{- range $key, $value := .Values.daemon.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.environment.secretName }}
+          volumeMounts:
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: /root/.claude
+              subPath: claude
+            - name: data
+              mountPath: /repos
+              subPath: repos
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources.daemon | nindent 12 }}
+
+      containers:
+        # Main daemon
+        - name: daemon
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- range $key, $value := .Values.daemon.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if .Values.dind.enabled }}
+            - name: DOCKER_HOST
+              value: "tcp://localhost:2376"
+            - name: DOCKER_TLS_CERTDIR
+              value: "/certs"
+            - name: DOCKER_CERT_PATH
+              value: "/certs/client"
+            - name: DOCKER_TLS_VERIFY
+              value: "1"
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.environment.secretName }}
+          volumeMounts:
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: /root/.claude
+              subPath: claude
+            - name: data
+              mountPath: /repos
+              subPath: repos
+            - name: data
+              mountPath: /data/schedules
+              subPath: schedules
+            {{- end }}
+            {{- if .Values.dind.enabled }}
+            - name: docker-certs
+              mountPath: /certs/client
+              readOnly: true
+            {{- end }}
+            {{- if .Values.logsPersistence.enabled }}
+            - name: logs
+              mountPath: /app/logs
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources.daemon | nindent 12 }}
+
+        # Slack bot 1
+        {{- if .Values.slackBot1.enabled }}
+        - name: slack-bot1
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "find /app/logs -name 'slack-bot1.*.log' -mtime +${LOG_RETENTION_DAYS:-200} -delete 2>/dev/null; exec node dist/slack/app.js 2>&1 | tee -a /app/logs/slack-bot1.$(date +%Y-%m-%d).log"]
+          env:
+            {{- if .Values.logsPersistence.enabled }}
+            - name: LOG_RETENTION_DAYS
+              value: {{ .Values.logsPersistence.retentionDays | default 200 | quote }}
+            {{- end }}
+            {{- range $key, $value := .Values.slackBot1.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- range .Values.slackBot1.secretEnv }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.environment.secretName }}
+                  key: {{ .secretKey }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.environment.secretName }}
+          {{- if .Values.logsPersistence.enabled }}
+          volumeMounts:
+            - name: logs
+              mountPath: /app/logs
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources.slack | nindent 12 }}
+        {{- end }}
+
+        # Slack bot 2
+        {{- if .Values.slackBot2.enabled }}
+        - name: slack-bot2
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "find /app/logs -name 'slack-bot2.*.log' -mtime +${LOG_RETENTION_DAYS:-200} -delete 2>/dev/null; exec node dist/slack/app.js 2>&1 | tee -a /app/logs/slack-bot2.$(date +%Y-%m-%d).log"]
+          env:
+            {{- if .Values.logsPersistence.enabled }}
+            - name: LOG_RETENTION_DAYS
+              value: {{ .Values.logsPersistence.retentionDays | default 200 | quote }}
+            {{- end }}
+            {{- range $key, $value := .Values.slackBot2.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- range .Values.slackBot2.secretEnv }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.environment.secretName }}
+                  key: {{ .secretKey }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.environment.secretName }}
+          {{- if .Values.logsPersistence.enabled }}
+          volumeMounts:
+            - name: logs
+              mountPath: /app/logs
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources.slack | nindent 12 }}
+        {{- end }}
+
+      volumes:
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "agent0.fullname" . }}-data
+        {{- end }}
+        {{- if .Values.logsPersistence.enabled }}
+        - name: logs
+          persistentVolumeClaim:
+            claimName: {{ include "agent0.fullname" . }}-logs
+        {{- end }}
+        {{- if .Values.dind.enabled }}
+        - name: docker-storage
+          {{- if .Values.dind.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "agent0.fullname" . }}-docker-storage
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: docker-certs
+          emptyDir: {}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if or .Values.affinity .Values.availabilityZone }}
+      affinity:
+        {{- with .Values.affinity }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.availabilityZone }}
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values:
+                      - {{ .Values.availabilityZone }}
+        {{- end }}
+      {{- end }}

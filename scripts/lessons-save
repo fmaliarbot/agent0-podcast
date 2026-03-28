@@ -1,0 +1,3 @@
+#!/bin/sh
+# Lessons save CLI wrapper — model runs: lessons-save "lesson text" [--category Category]
+exec node "$(dirname "$0")/lessons-save-cli.cjs" "$@"
